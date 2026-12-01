@@ -46,10 +46,11 @@ object EffectEngineController {
     fun isEffectActive(): Boolean = isTimelineLoaded || isManualEffectActive
 
     /**
-     * 단발 이펙트(sendEffect) 전송마다 바꾸는 effectIndex(byte[17]).
-     * 응원봉은 직전과 20바이트가 똑같은 프레임을 버리므로, 같은 이펙트를 다시 보낼 때
-     * (duration 으로 꺼진 뒤 재실행 포함) 반드시 값이 달라야 한다. SDK 는 sendEffect 에서 이 값을
-     * 바꿔 주지 않는다(LSEffectPayload 문서). 1..255 를 돌고 0 은 건너뛴다.
+     * 앱이 정하는 effectIndex(byte[17]). 단발 이펙트와 타임라인 프레임이 같은 순번을 공유한다.
+     * 응원봉·중계기는 직전과 20바이트가 똑같은 프레임을 버리므로, 같은 이펙트를 다시 보낼 때
+     * (duration 으로 꺼진 뒤 재실행, 타임라인의 연속된 같은 이펙트 포함) 반드시 값이 달라야 한다.
+     * SDK 는 sendEffect·playTimeline 모두 이 값을 바꾸지 않고 그대로 보낸다(bypass).
+     * 1..255 를 돌고 0 은 건너뛴다.
      */
     private val effectIndexSeq = java.util.concurrent.atomic.AtomicInteger(0)
 
@@ -57,6 +58,17 @@ object EffectEngineController {
         val next = effectIndexSeq.updateAndGet { (it % 255) + 1 }
         return payload.copy(effectIndex = next)
     }
+
+    /**
+     * 타임라인 프레임마다 새 effectIndex 를 매긴다(시간순 정렬 후).
+     * 로드할 때마다 순번이 이어지므로 재로드한 첫 프레임도 직전 전송과 겹치지 않는다.
+     */
+    private fun stampTimeline(entries: List<EfxEntry>): List<EfxEntry> =
+        entries.sortedBy { it.timestampMs }
+            .map { it.copy(payload = withNextEffectIndex(it.payload)) }
+
+    private fun List<EfxEntry>.toFrames(): List<Pair<Long, ByteArray>> =
+        map { it.timestampMs to it.payload.toByteArray() }
 
     fun sendEffect(
         context: Context,
@@ -259,20 +271,21 @@ object EffectEngineController {
                 val payload = runCatching { LSEffectPayload.fromByteArray(bytes) }.getOrNull()
                 Log.d(TAG, "[load]   frame[$i] t=${t}ms type=${payload?.effectType} color=${payload?.color}")
             }
-            devices.forEach { it.playTimeline(frames) }
-            Log.d(TAG, "[load] playTimeline 완료 devices=${devices.size}")
-            isTimelineLoaded = true
-            loadedEffectSource = TransmissionSource.TIMELINE_EFFECT
-            lastRecordedEffectIndex = -1
-
-            cachedTimeline = frames.mapNotNull { (timestampMs, bytes) ->
+            val stamped = stampTimeline(frames.mapNotNull { (timestampMs, bytes) ->
                 try {
                     EfxEntry(timestampMs, LSEffectPayload.fromByteArray(bytes))
                 } catch (e: Exception) {
                     Log.w(TAG, "Frame parse failed at ${timestampMs}ms: ${e.message}")
                     null
                 }
-            }.sortedBy { it.timestampMs }
+            })
+            cachedTimeline = stamped
+            val stampedFrames = stamped.toFrames()
+            devices.forEach { it.playTimeline(stampedFrames) }
+            Log.d(TAG, "[load] playTimeline 완료 devices=${devices.size}")
+            isTimelineLoaded = true
+            loadedEffectSource = TransmissionSource.TIMELINE_EFFECT
+            lastRecordedEffectIndex = -1
 
         } catch (e: Exception) {
             isTimelineLoaded = false
@@ -296,10 +309,11 @@ object EffectEngineController {
                 return
             }
 
-            cachedTimeline = loadedEffects.sortedBy { it.timestampMs }
+            val stamped = stampTimeline(loadedEffects)
+            cachedTimeline = stamped
             lastRecordedEffectIndex = -1
 
-            val frames = loadedEffects.map { entry -> entry.timestampMs to entry.payload.toByteArray() }
+            val frames = stamped.toFrames()
             devices.forEach { it.playTimeline(frames) }
 
             isTimelineLoaded = true
@@ -407,7 +421,8 @@ object EffectEngineController {
         if (timeline.isEmpty()) return false
         val device = resolveAllDevices(context).find { it.mac == mac } ?: return false
         return try {
-            val frames = timeline.map { it.timestampMs to it.payload.toByteArray() }
+            // 다른 기기와 같은 effectIndex 를 쓴다(이미 매겨 둔 cachedTimeline).
+            val frames = timeline.toFrames()
             device.playTimeline(frames)
             device.updatePlaybackPosition(positionMs)
             if (!playing) device.pauseTimeline()
@@ -563,7 +578,7 @@ object EffectEngineController {
                 }
             }
 
-            // [firmware] raw bytes 로그 (frame index 3-5 집중 확인 — SDK effectIndex 필드는 Mode 용도, 기본값=1)
+            // [firmware] raw bytes 로그 (frame index 3-5 집중 확인)
             if (DIAGNOSTIC_LOGS && currentEffectIndex in 3..5) {
                 val bytes = runCatching { currentEntry.payload.toByteArray() }.getOrNull()
                 Log.d(TAG, "[firmware] raw frame[$currentEffectIndex] bytes=${bytes?.joinToString(",") { "%02X".format(it) }}")
