@@ -231,14 +231,27 @@ object MusicEffectManager {
 
         return try {
             val efx = Efx.Companion.read(efxFile)
-            val entries = efx.body.entries
-
-            entries
+            sanitizeLegacy(efx.body.entries)
 
         } catch (e: Exception) {
             Log.e(TAG, "Failed to parse EFX file: ${e.message}")
             null
         }
+    }
+
+    /**
+     * SDK 2.0 으로 저장한 옛 EFX 정리. 2.0 은 offset 18-19 에 effectIndex 순번(1, 2, 3 …)을 넣었고
+     * 2.1 은 그 자리를 duration(×10ms)으로 읽는다. SDK 타임라인 재생이 duration 을 그대로 보내므로
+     * 정리하지 않으면 옛 파일의 이펙트가 10ms, 20ms … 만에 꺼진다.
+     * 모든 항목의 duration 이 1, 2, 3 … 순번과 같으면 옛 파일로 보고 duration 을 0(다음 이펙트까지 유지)으로 되돌린다.
+     * (EfxCreator 의 EfxDurations.sanitizeLegacy 와 같은 규칙)
+     */
+    internal fun sanitizeLegacy(entries: List<EfxEntry>): List<EfxEntry> {
+        if (entries.isEmpty()) return entries
+        val legacy = entries.withIndex().all { (i, e) -> e.payload.duration == i + 1 }
+        if (!legacy) return entries
+        Log.w(TAG, "Legacy EFX (SDK 2.0 layout) detected → duration reset to 0 (${entries.size} entries)")
+        return entries.map { e -> e.copy(payload = e.payload.copy(duration = 0)) }
     }
 
     /**
