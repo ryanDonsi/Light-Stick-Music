@@ -10,7 +10,6 @@ import com.lightstick.music.domain.music.genredetector.GenreDetector
 import com.lightstick.music.domain.music.effectmatchingengine.EffectMatchingEngine
 import com.lightstick.music.domain.music.effectmatchingengine.EffectMatchingEngineRouter
 import com.lightstick.types.Color as LSColor
-import com.lightstick.types.EffectType
 import com.lightstick.types.LSEffectPayload
 import kotlin.math.abs
 import kotlin.math.max
@@ -26,13 +25,6 @@ class AutoTimelineGeneratorBeat : AutoTimelineGenerator, AutoTimelineGeneratorWi
     companion object {
         private const val TAG = AppConstants.Feature.AUTO_TIMELINE
 
-        /** duration은 u16(10ms 단위) */
-        private const val MAX_DURATION_UNITS = 65_535
-        /**
-         * duration 여유. SDK 타임라인 재생이 이제 duration 을 그대로 보내므로, 다음 프레임 시각과 딱 맞춘 값이면
-         * 다음 프레임이 BLE 지연으로 조금만 늦게 도착해도 그 사이 LED 가 잠깐 꺼진다. 그만큼 여유를 둔다.
-         */
-        private const val DURATION_MARGIN_MS = 300L
 
         private const val MIN_BEAT_MS = AutoTimelineConfig.MIN_BEAT_MS
         private const val MAX_BEAT_MS = AutoTimelineConfig.MAX_BEAT_MS
@@ -199,19 +191,13 @@ class AutoTimelineGeneratorBeat : AutoTimelineGenerator, AutoTimelineGeneratorWi
     }
 
     /**
-     * 각 프레임에 duration(10ms 단위, SDK 2.1)을 채운다.
-     * 다음 프레임까지의 간격 + 여유([DURATION_MARGIN_MS], 10ms 단위 올림)만큼 유지하고 그 뒤 LED가 꺼지도록 해서,
-     * 재생 중단·패킷 유실 시 LED가 켜진 채 남지 않게 한다. 중복 전송을 건너뛴 프레임도
-     * "다음 실제 프레임"까지의 간격으로 계산되므로 중간에 꺼지지 않는다.
-     * OFF 프레임과 마지막 프레임은 0(다음 명령까지 유지)으로 둔다.
+     * 모든 프레임의 duration 을 0(다음 프레임까지 유지)으로 둔다. 규격 §2.2/§4.4 의 타임라인 권장값이고,
+     * EfxCreator 가 저장·전송하는 값과 같다. 다음 프레임이 늦게 도착해도 그 사이 LED 가 꺼지지 않는다.
      */
     private fun applyDuration(frames: List<Pair<Long, ByteArray>>): List<Pair<Long, ByteArray>> =
-        frames.mapIndexed { i, (t, bytes) ->
-            val next = frames.getOrNull(i + 1)?.first ?: return@mapIndexed t to bytes
+        frames.map { (t, bytes) ->
             val payload = LSEffectPayload.fromByteArray(bytes)
-            if (payload.effectType == EffectType.OFF) return@mapIndexed t to bytes
-            val units = ((next - t + DURATION_MARGIN_MS + 9L) / 10L).toInt().coerceIn(1, MAX_DURATION_UNITS)
-            t to payload.copy(duration = units).toByteArray()
+            if (payload.duration == 0) t to bytes else t to payload.copy(duration = 0).toByteArray()
         }
 
     // ──────────────────────────────────────────────────────────────
