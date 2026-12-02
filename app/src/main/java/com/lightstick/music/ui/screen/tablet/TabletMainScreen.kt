@@ -60,7 +60,7 @@ import com.lightstick.music.ui.viewmodel.MusicViewModel
  * 태블릿(가로) 메인 화면.
  *
  * ┌──────────────────────────────────────────────┐
- * │ [GLOWSYNC PRO 로고] EFFECT LIST  AUTO EFFECT  [🎮] [⚙] │  ← 타이틀 (패널별 타이틀은 없음)
+ * │ [GLOWSYNC 로고]    EFFECT LIST  AUTO EFFECT  [🎮] [⚙] │  ← 타이틀 (패널별 타이틀은 없음)
  * ├────────────────┬─────────────┬───────────────┤
  * │ Effect Control │ Music Player│ Music List    │
  * └────────────────┴─────────────┴───────────────┘
@@ -188,7 +188,7 @@ private fun TabletTitleBar(
     onSettingsClick: () -> Unit
 ) {
     // Light-Stick-EfxCreator 의 타이틀(Material TopAppBar)과 같은 규격:
-    // 높이 64dp, 시작 여백 16dp·끝 여백 4dp. 좌측은 앱 아이콘+앱 이름 대신 GLOWSYNC PRO 로고 이미지(높이 44dp)
+    // 높이 64dp, 시작 여백 16dp·끝 여백 4dp. 좌측은 앱 아이콘+앱 이름 대신 GLOWSYNC 로고 이미지(높이 44dp)
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -196,9 +196,9 @@ private fun TabletTitleBar(
             .height(TITLE_BAR_HEIGHT)
             .padding(start = 16.dp, end = 4.dp)
     ) {
-        // 좌측: 태블릿 전용 GLOWSYNC PRO 로고(네온 G 아이콘 + LOWSYNC + PRO 배지 + 레벨미터)
+        // 좌측: GLOWSYNC 로고(네온 G 아이콘 + LOWSYNC, 스플래시 로고와 같은 이미지)
         Image(
-            painter = painterResource(id = R.drawable.logo_glowsync_pro),
+            painter = painterResource(id = R.drawable.logo_glowsync),
             contentDescription = stringResource(R.string.app_name),
             contentScale = ContentScale.Fit,
             modifier = Modifier
