@@ -10,6 +10,7 @@ import com.lightstick.music.domain.music.genredetector.GenreDetector
 import com.lightstick.music.domain.music.effectmatchingengine.EffectMatchingEngine
 import com.lightstick.music.domain.music.effectmatchingengine.EffectMatchingEngineRouter
 import com.lightstick.types.Color as LSColor
+import com.lightstick.types.EffectType
 import com.lightstick.types.LSEffectPayload
 import kotlin.math.abs
 import kotlin.math.max
@@ -24,6 +25,9 @@ class AutoTimelineGeneratorBeat : AutoTimelineGenerator, AutoTimelineGeneratorWi
 
     companion object {
         private const val TAG = AppConstants.Feature.AUTO_TIMELINE
+
+        /** duration은 u16(10ms 단위) */
+        private const val MAX_DURATION_UNITS = 65_535
 
 
         private const val MIN_BEAT_MS = AutoTimelineConfig.MIN_BEAT_MS
@@ -191,13 +195,17 @@ class AutoTimelineGeneratorBeat : AutoTimelineGenerator, AutoTimelineGeneratorWi
     }
 
     /**
-     * 모든 프레임의 duration 을 0(다음 프레임까지 유지)으로 둔다. 규격 §2.2/§4.4 의 타임라인 권장값이고,
-     * EfxCreator 가 저장·전송하는 값과 같다. 다음 프레임이 늦게 도착해도 그 사이 LED 가 꺼지지 않는다.
+     * 각 프레임에 실제 재생 길이(다음 프레임까지의 간격, 10ms 단위 올림)를 duration 으로 저장한다.
+     * OFF 프레임과 마지막 프레임은 0(다음 명령까지 유지). 전송할 때는 EffectEngineController 가
+     * 다음 프레임에 닿는 값을 0 으로 바꿔 보낸다(EfxCreator 와 같은 규칙).
      */
     private fun applyDuration(frames: List<Pair<Long, ByteArray>>): List<Pair<Long, ByteArray>> =
-        frames.map { (t, bytes) ->
+        frames.mapIndexed { i, (t, bytes) ->
+            val next = frames.getOrNull(i + 1)?.first
             val payload = LSEffectPayload.fromByteArray(bytes)
-            if (payload.duration == 0) t to bytes else t to payload.copy(duration = 0).toByteArray()
+            val units = if (next == null || payload.effectType == EffectType.OFF) 0
+                else ((next - t + 9L) / 10L).toInt().coerceIn(1, MAX_DURATION_UNITS)
+            if (units == payload.duration) t to bytes else t to payload.copy(duration = units).toByteArray()
         }
 
     // ──────────────────────────────────────────────────────────────

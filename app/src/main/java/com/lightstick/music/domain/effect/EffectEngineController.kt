@@ -67,8 +67,18 @@ object EffectEngineController {
         entries.sortedBy { it.timestampMs }
             .map { it.copy(payload = withNextEffectIndex(it.payload)) }
 
+    /**
+     * 기기로 보낼 프레임. 저장된 duration 은 그대로 두고, 다음 이펙트 시각에 닿거나 넘는 값만 전송할 때 0(다음 명령까지 유지)으로
+     * 바꾼다(규격 §2.2/§4.4 권장, EfxCreator 의 EfxDurations.timelineFrames 와 같은 규칙). 다음 프레임이 조금 늦게 도착해도
+     * 그 사이 LED 가 꺼지지 않는다. 일부러 짧게 둔 값은 그대로 보낸다. 시각순 목록이어야 한다.
+     */
     private fun List<EfxEntry>.toFrames(): List<Pair<Long, ByteArray>> =
-        map { it.timestampMs to it.payload.toByteArray() }
+        mapIndexed { i, e ->
+            val d = e.payload.duration
+            val next = getOrNull(i + 1)?.timestampMs
+            val payload = if (d > 0 && next != null && e.timestampMs + d * 10L >= next) e.payload.copy(duration = 0) else e.payload
+            e.timestampMs to payload.toByteArray()
+        }
 
     fun sendEffect(
         context: Context,

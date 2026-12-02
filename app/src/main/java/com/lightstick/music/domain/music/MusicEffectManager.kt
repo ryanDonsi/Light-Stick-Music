@@ -231,7 +231,7 @@ object MusicEffectManager {
 
         return try {
             val efx = Efx.Companion.read(efxFile)
-            normalizeFull(sanitizeLegacy(efx.body.entries))
+            sanitizeLegacy(efx.body.entries)
 
         } catch (e: Exception) {
             Log.e(TAG, "Failed to parse EFX file: ${e.message}")
@@ -252,21 +252,6 @@ object MusicEffectManager {
         if (!legacy) return entries
         Log.w(TAG, "Legacy EFX (SDK 2.0 layout) detected → duration reset to 0 (${entries.size} entries)")
         return entries.map { e -> e.copy(payload = e.payload.copy(duration = 0)) }
-    }
-
-    /**
-     * 다음 이펙트 시각에 닿거나 넘는 duration 을 0(다음 이펙트까지 유지)으로 바꾼다.
-     * 타임라인은 duration 0 이 규격 권장(§2.2/§4.4)이고, EfxCreator 도 이렇게 저장한다. 이 규칙 전에 저장된
-     * 파일은 간격과 같은 값을 갖고 있어, 그대로 보내면 다음 프레임이 조금만 늦어도 그 사이 LED 가 꺼진다.
-     * 일부러 짧게 둔 값(다음 이펙트 전에 끝남)과 마지막 이펙트는 그대로 둔다. (EfxCreator 의 EfxDurations.clamp 와 같은 규칙)
-     */
-    internal fun normalizeFull(entries: List<EfxEntry>): List<EfxEntry> {
-        val sorted = entries.sortedBy { it.timestampMs }
-        return sorted.mapIndexed { i, e ->
-            val next = sorted.getOrNull(i + 1) ?: return@mapIndexed e
-            val d = e.payload.duration
-            if (d > 0 && e.timestampMs + d * 10L >= next.timestampMs) e.copy(payload = e.payload.copy(duration = 0)) else e
-        }
     }
 
     /**
