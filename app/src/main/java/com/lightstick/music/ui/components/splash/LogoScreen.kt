@@ -18,6 +18,9 @@ import kotlinx.coroutines.delay
 /** 스플래시 로고 폭 — 진행 바 최대 폭(로고의 120%)의 기준이기도 하다 */
 val SPLASH_LOGO_WIDTH = 240.dp
 
+/** 스플래시 로고 영역 높이 — 초기화 화면에서 로고 아래 내용을 배치하는 기준 */
+val SPLASH_LOGO_HEIGHT = 80.dp
+
 /**
  * 로고 화면 컴포넌트
  * - GLOWSYNC 로고를 중앙에 표시
@@ -46,7 +49,7 @@ fun LogoScreen(
             contentScale = ContentScale.Fit,
             modifier = Modifier
                 .width(SPLASH_LOGO_WIDTH)
-                .height(80.dp)
+                .height(SPLASH_LOGO_HEIGHT)
         )
     }
 }
