@@ -15,8 +15,8 @@
         <!-- 배경 색상 (Background - 0xFF1F1F1F) -->
         <item name="windowSplashScreenBackground">@color/background</item>
 
-        <!-- 중앙 아이콘 (GLOWSYNC 로고) -->
-        <item name="windowSplashScreenAnimatedIcon">@drawable/logo_glowsync</item>
+        <!-- 중앙 아이콘 (런처 아이콘과 같은 네온 G 이퀄라이저 전경) -->
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
 
         <!-- 아이콘 배경 (투명) -->
         <item name="windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
