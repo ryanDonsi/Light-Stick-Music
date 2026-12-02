@@ -139,7 +139,7 @@ dependencies {
     implementation(libs.media3.ui)
     implementation(libs.media3.ui.compose)
 
-    implementation(files("libs/lightstick-sdk-2.200.0.aar"))
+    implementation(files("libs/lightstick-sdk-2.200.1.aar"))
 
     // 테스트
     testImplementation(libs.junit)
