@@ -52,7 +52,7 @@ class LightStickMusicApp : Application() {
             com.lightstick.music.domain.music.MusicIdCache.init(this)
             initializeSDK()
             initializePreferences()
-            com.lightstick.music.core.sync.DeviceDisconnectSync.register(this)
+            // 연결 해제 연동 수신은 매니페스트의 PeerDisconnectReceiver 가 맡는다
         } catch (e: Exception) {
             Log.e(TAG, "Initialization failed: ${e.message}", e)
         }
