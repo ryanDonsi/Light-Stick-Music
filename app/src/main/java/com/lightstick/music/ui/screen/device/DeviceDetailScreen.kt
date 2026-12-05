@@ -49,8 +49,7 @@ fun DeviceDetailScreen(
     /** FF0A(Control) 미지원 기기에서는 호출 쪽에서 경고를 띄우고 동작을 막는다 */
     onSystemOffClick: () -> Unit,
     /** 공연 모드(SHOW_ENTER/SHOW_EXIT) */
-    showModeEnabled: Boolean,
-    onShowModeToggle: (Boolean) -> Unit,
+    onReleaseAppControlClick: () -> Unit,
     onOtaUpdateClick: () -> Unit,
     onAbortOta: () -> Unit,
     modifier: Modifier = Modifier,
@@ -207,12 +206,12 @@ fun DeviceDetailScreen(
                         color = MaterialTheme.customColors.divider
                     )
 
-                    // FF0A(펌웨어 2.200+) 지원 기기에서만 동작한다. 항상 보이지만 미지원 기기는 경고 후 막는다.
-                    SettingToggleItem(
-                        label = "공연 모드",
-                        description = "신호가 닿는 모든 응원봉의 버튼 입력을 제한 (전원 버튼 제외)",
-                        checked = showModeEnabled,
-                        onCheckedChange = onShowModeToggle
+                    // 어플리케이션 제어 해제(FF0A SHOW_EXIT, 펌웨어 2.200+). 항상 보이지만 미지원 기기는 경고 후 막는다.
+                    SettingLabel(
+                        label = "어플리케이션 제어 해제",
+                        description = "신호가 닿는 모든 응원봉의 앱 제어 상태를 해제하고 버튼 입력을 다시 허용",
+                        enabled = !isOtaInProgress,
+                        onClick = onReleaseAppControlClick
                     )
 
                     HorizontalDivider(

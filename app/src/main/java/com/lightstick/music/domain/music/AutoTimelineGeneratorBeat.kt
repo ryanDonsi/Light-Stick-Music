@@ -29,6 +29,7 @@ class AutoTimelineGeneratorBeat : AutoTimelineGenerator, AutoTimelineGeneratorWi
         /** duration은 u16(10ms 단위) */
         private const val MAX_DURATION_UNITS = 65_535
 
+
         private const val MIN_BEAT_MS = AutoTimelineConfig.MIN_BEAT_MS
         private const val MAX_BEAT_MS = AutoTimelineConfig.MAX_BEAT_MS
         private const val MIN_TRAILING_SILENCE_MS = 1_500L
@@ -194,19 +195,17 @@ class AutoTimelineGeneratorBeat : AutoTimelineGenerator, AutoTimelineGeneratorWi
     }
 
     /**
-     * 각 프레임에 duration(10ms 단위, SDK 2.1)을 채운다.
-     * 다음 프레임까지의 간격 이상(10ms 단위 올림)으로 유지하고 그 뒤 LED가 꺼지도록 해서,
-     * 재생 중단·패킷 유실 시 LED가 켜진 채 남지 않게 한다. 중복 전송을 건너뛴 프레임도
-     * "다음 실제 프레임"까지의 간격으로 계산되므로 중간에 꺼지지 않는다.
-     * OFF 프레임과 마지막 프레임은 0(다음 명령까지 유지)으로 둔다.
+     * 각 프레임에 실제 재생 길이(다음 프레임까지의 간격, 10ms 단위 올림)를 duration 으로 저장한다.
+     * OFF 프레임과 마지막 프레임은 0(다음 명령까지 유지). 전송할 때는 EffectEngineController 가
+     * 다음 프레임에 닿는 값을 0 으로 바꿔 보낸다(EfxCreator 와 같은 규칙).
      */
     private fun applyDuration(frames: List<Pair<Long, ByteArray>>): List<Pair<Long, ByteArray>> =
         frames.mapIndexed { i, (t, bytes) ->
-            val next = frames.getOrNull(i + 1)?.first ?: return@mapIndexed t to bytes
+            val next = frames.getOrNull(i + 1)?.first
             val payload = LSEffectPayload.fromByteArray(bytes)
-            if (payload.effectType == EffectType.OFF) return@mapIndexed t to bytes
-            val units = ((next - t + 9L) / 10L).toInt().coerceIn(1, MAX_DURATION_UNITS)
-            t to payload.copy(duration = units).toByteArray()
+            val units = if (next == null || payload.effectType == EffectType.OFF) 0
+                else ((next - t + 9L) / 10L).toInt().coerceIn(1, MAX_DURATION_UNITS)
+            if (units == payload.duration) t to bytes else t to payload.copy(duration = units).toByteArray()
         }
 
     // ──────────────────────────────────────────────────────────────

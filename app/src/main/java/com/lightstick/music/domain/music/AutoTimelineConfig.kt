@@ -7,7 +7,7 @@ package com.lightstick.music.domain.music
 object AutoTimelineConfig {
 
     /** 파일 캐시 버전 — 생성기·감지기 조합이 바뀌면 올려서 기존 캐시를 무효화한다. */
-    const val VERSION = 1
+    const val VERSION = 3   // 2: duration 에 300ms 여유, 3: duration 을 실제 간격으로 저장(전송 시 0 변환)
 
     // =========================================================================
     // BEAT_DETECTOR: 비트 감지 엔진 버전
