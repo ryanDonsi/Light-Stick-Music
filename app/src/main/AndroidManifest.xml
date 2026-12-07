@@ -73,6 +73,16 @@
             </intent-filter>
         </service>
 
+        <!-- 연결 해제 연동: EfxCreator 에서 사용자가 직접 해제하면 이 앱의 같은 응원봉 연결도 끊는다.
+             동적 등록은 Android 14+ 에서 백그라운드일 때 전달이 미뤄져서 매니페스트에 선언한다. -->
+        <receiver
+            android:name=".core.sync.PeerDisconnectReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.lightstick.action.DISCONNECT_DEVICE" />
+            </intent-filter>
+        </receiver>
+
         <!--
           Event Notification Listener(통화/문자 감지 + 주기적 자동 재연결)는 debug 빌드 전용.
           선언은 src/debug/AndroidManifest.xml 에 있다. release 에는 선언하지 않으므로

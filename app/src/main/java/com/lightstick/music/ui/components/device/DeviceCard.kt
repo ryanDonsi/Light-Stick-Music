@@ -1,5 +1,7 @@
 package com.lightstick.music.ui.components.device
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.clickable
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,11 +56,16 @@ fun DeviceCard(
     onNavigateToDetail: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    // 연결된 기기는 카드 전체를 눌러도 상세 화면으로 간다 (화살표와 같은 동작).
+    // 연결 안 된 기기는 '연결하기' 칩으로만 연결한다 (카드를 잘못 눌러 연결되지 않도록).
+    val cardShape = RoundedCornerShape(20.dp)
     Surface(
         modifier = modifier
             .fillMaxWidth()
+            .clip(cardShape)
+            .then(if (isConnected) Modifier.clickable(onClick = onNavigateToDetail) else Modifier)
             .animateContentSize(),
-        shape = RoundedCornerShape(20.dp),
+        shape = cardShape,
         color = MaterialTheme.customColors.surfaceGlass
     ) {
         Row(

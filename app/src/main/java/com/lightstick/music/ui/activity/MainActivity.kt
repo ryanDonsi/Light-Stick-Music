@@ -540,7 +540,7 @@ private fun DeviceDetailPane(
     val otaInProgressMap by deviceViewModel.otaInProgress.collectAsState()
     val otaProgressMap   by deviceViewModel.otaProgress.collectAsState()
     val isGroupEffectAllowed by deviceViewModel.isGroupEffectAllowed.collectAsState()
-    val showModeSet by deviceViewModel.showModeEnabled.collectAsState()
+    val appContext = androidx.compose.ui.platform.LocalContext.current
     val isOtaInProgress  = otaInProgressMap[deviceMac] == true
     val otaProgress      = otaProgressMap[deviceMac] ?: 0
 
@@ -593,10 +593,16 @@ private fun DeviceDetailPane(
         onGroupAssignClick = {
             showGroupAssignDialog = true
         },
-        showModeEnabled = deviceMac in showModeSet,
-        onShowModeToggle = { enabled ->
-            if (isControlSupported()) deviceViewModel.toggleShowMode(device, enabled)
-            else showControlUnsupportedDialog = true
+        // 어플리케이션 제어 해제 = SHOW_EXIT (공연 모드 OFF 와 같다)
+        onReleaseAppControlClick = {
+            if (isControlSupported()) {
+                val ok = deviceViewModel.toggleShowMode(device, false)
+                android.widget.Toast.makeText(
+                    appContext,
+                    if (ok) "어플리케이션 제어 해제를 보냈습니다" else "어플리케이션 제어 해제를 보내지 못했습니다",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            } else showControlUnsupportedDialog = true
         },
         onSystemOffClick = {
             if (isControlSupported()) showSystemOffDialog = true

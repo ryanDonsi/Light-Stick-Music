@@ -15,6 +15,7 @@ import com.lightstick.music.data.model.SplashState
 import com.lightstick.music.ui.components.init.TextSection
 import com.lightstick.music.ui.components.splash.ProgressSection
 import com.lightstick.music.ui.components.splash.LogoScreen
+import com.lightstick.music.ui.components.splash.SPLASH_LOGO_HEIGHT
 import com.lightstick.music.ui.components.splash.PermissionGuideDialog
 import com.lightstick.music.ui.theme.customColors
 import kotlinx.coroutines.delay
@@ -118,136 +119,137 @@ private fun InitializationScreen(
         }
     }
 
-    Box(
-        modifier = modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            LogoScreen(
-                onTimeout = { },
-                displayDuration = Long.MAX_VALUE,
-                modifier = Modifier.height(200.dp)
-            )
+    // 로고는 로고 화면·권한 안내와 똑같이 화면 정중앙에 고정하고,
+    // 진행 상태는 화면 아래쪽 절반에 위에서부터 쌓는다.
+    // (예전에는 로고와 상태를 한 Column 으로 세로 가운데 정렬해서, 상태 내용 높이가 바뀔 때마다 로고가 위아래로 움직였다.)
+    Box(modifier = modifier.fillMaxSize()) {
+        LogoScreen(
+            onTimeout = { },
+            displayDuration = Long.MAX_VALUE
+        )
 
-            Spacer(modifier = Modifier.height(48.dp))
+        Column(modifier = Modifier.fillMaxSize()) {
+            Spacer(modifier = Modifier.weight(1f))
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(start = 32.dp, end = 32.dp, top = SPLASH_LOGO_HEIGHT / 2 + 48.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Top
+            ) {
+                when (initState) {
+                    is InitializationState.Idle -> {
+                        AnimatedDotsLabel(text = "초기화 준비 중", modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp))
+                    }
 
-            when (initState) {
-                is InitializationState.Idle -> {
-                    AnimatedDotsLabel(text = "초기화 준비 중", modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp))
-                }
+                    is InitializationState.CheckingPermissions -> {
+                        AnimatedDotsLabel(text = "권한 확인 중", modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp))
 
-                is InitializationState.CheckingPermissions -> {
-                    AnimatedDotsLabel(text = "권한 확인 중", modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp))
-
-                    ProgressSection(
-                        title = "",
-                        progress = initState.progress / 100f
-                    )
-                }
-
-                is InitializationState.ScanningMusic -> {
-                    AnimatedDotsLabel(text = "음악 파일 스캔 중", modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp))
-
-                    ProgressSection(
-                        title = "",
-                        current = initState.scanned,
-                        total = initState.total
-                    )
-                }
-
-                is InitializationState.CalculatingMusicIds -> {
-                    AnimatedDotsLabel(text = "Music ID 계산 중", modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp))
-
-                    ProgressSection(
-                        title = "",
-                        current = initState.calculated,
-                        total = initState.total
-                    )
-                }
-
-                is InitializationState.ConfiguringEffectsDirectory -> {
-                    AnimatedDotsLabel(text = "Effects 폴더 설정 중", modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp))
-                }
-
-                is InitializationState.ScanningEffects -> {
-                    AnimatedDotsLabel(text = "Effect 파일 스캔 중", modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp))
-
-                    ProgressSection(
-                        title = "",
-                        current = initState.scanned,
-                        total = initState.total
-                    )
-                }
-
-                is InitializationState.MatchingEffects -> {
-                    AnimatedDotsLabel(text = "음악-이펙트 매칭 중", modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp))
-
-                    ProgressSection(
-                        title = "",
-                        current = initState.matched,
-                        total = initState.total
-                    )
-                }
-
-                is InitializationState.PrecomputingTimelines -> {
-                    val labelText = if (initState.currentFileName.isNotEmpty())
-                        "${initState.currentFileName} 이펙트 생성 중"
-                    else
-                        "자동 타임라인 생성 중"
-
-                    AnimatedDotsLabel(
-                        text = labelText,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 32.dp)
-                    )
-
-                    ProgressSection(
-                        title = "",
-                        current = initState.processed,
-                        total = initState.total
-                    )
-                }
-
-                is InitializationState.Completed -> {
-                    TextSection(title = "초기화 완료")
-                }
-
-                is InitializationState.Error -> {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = "⚠️ 오류 발생",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = initState.message,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        ProgressSection(
+                            title = "",
+                            progress = initState.progress / 100f
                         )
                     }
-                }
 
-                is InitializationState.PermissionDenied -> {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = "⚠️ 권한 필요",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.error
+                    is InitializationState.ScanningMusic -> {
+                        AnimatedDotsLabel(text = "음악 파일 스캔 중", modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp))
+
+                        ProgressSection(
+                            title = "",
+                            current = initState.scanned,
+                            total = initState.total
                         )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = "권한: ${initState.permission}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+
+                    is InitializationState.CalculatingMusicIds -> {
+                        AnimatedDotsLabel(text = "Music ID 계산 중", modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp))
+
+                        ProgressSection(
+                            title = "",
+                            current = initState.calculated,
+                            total = initState.total
                         )
+                    }
+
+                    is InitializationState.ConfiguringEffectsDirectory -> {
+                        AnimatedDotsLabel(text = "Effects 폴더 설정 중", modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp))
+                    }
+
+                    is InitializationState.ScanningEffects -> {
+                        AnimatedDotsLabel(text = "Effect 파일 스캔 중", modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp))
+
+                        ProgressSection(
+                            title = "",
+                            current = initState.scanned,
+                            total = initState.total
+                        )
+                    }
+
+                    is InitializationState.MatchingEffects -> {
+                        AnimatedDotsLabel(text = "음악-이펙트 매칭 중", modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp))
+
+                        ProgressSection(
+                            title = "",
+                            current = initState.matched,
+                            total = initState.total
+                        )
+                    }
+
+                    is InitializationState.PrecomputingTimelines -> {
+                        val labelText = if (initState.currentFileName.isNotEmpty())
+                            "${initState.currentFileName} 이펙트 생성 중"
+                        else
+                            "자동 타임라인 생성 중"
+
+                        AnimatedDotsLabel(
+                            text = labelText,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 32.dp)
+                        )
+
+                        ProgressSection(
+                            title = "",
+                            current = initState.processed,
+                            total = initState.total
+                        )
+                    }
+
+                    is InitializationState.Completed -> {
+                        TextSection(title = "초기화 완료")
+                    }
+
+                    is InitializationState.Error -> {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "⚠️ 오류 발생",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Text(
+                                text = initState.message,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    is InitializationState.PermissionDenied -> {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "⚠️ 권한 필요",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Text(
+                                text = "권한: ${initState.permission}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
