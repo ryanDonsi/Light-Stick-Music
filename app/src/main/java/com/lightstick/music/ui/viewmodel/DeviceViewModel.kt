@@ -1,5 +1,9 @@
 package com.lightstick.music.ui.viewmodel
 
+import com.lightstick.music.core.util.OtaFileCheck
+import com.lightstick.music.core.util.FirmwareVersionParser
+import com.lightstick.ota.OtaManager
+import com.lightstick.ota.OtaType
 import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
@@ -106,13 +110,6 @@ class DeviceViewModel @Inject constructor(
     private val _otaProgress = MutableStateFlow<Map<String, Int>>(emptyMap())
     @Suppress("unused")
     val otaProgress: StateFlow<Map<String, Int>> = _otaProgress.asStateFlow()
-
-    /**
-     * 공연 모드(SHOW_ENTER/SHOW_EXIT) 켜짐 상태 — 앱이 마지막으로 보낸 값(mac 기준, 메모리만).
-     * 응원봉은 ACK/상태 통지가 없어 실제 상태를 읽을 수 없다. 연결이 끊기면 알 수 없으므로 끈 것으로 표시한다.
-     */
-    private val _showModeEnabled = MutableStateFlow<Set<String>>(emptySet())
-    val showModeEnabled: StateFlow<Set<String>> = _showModeEnabled.asStateFlow()
 
     private val _otaInProgress = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     @Suppress("unused")
@@ -345,7 +342,6 @@ class DeviceViewModel @Inject constructor(
         Log.d(TAG, "onDeviceDisconnectedFromSdk: $mac fwAtDisconnect=$fwAtDisconnect")
         connectedDevices.remove(mac)
         deviceModes.remove(mac)
-        _showModeEnabled.value = _showModeEnabled.value - mac
         recomputeGroupEffectAllowed()
         updateConnectionState(mac, false)
         stopBatteryMonitoring(mac)
@@ -519,8 +515,10 @@ class DeviceViewModel @Inject constructor(
                     Log.w(TAG, "BLUETOOTH_CONNECT permission not available"); return@launch
                 }
 
-                // 이 기기로 공연 모드를 켠 상태면 해제를 먼저 보내고, 전송이 나갈 시간을 준 뒤 끊는다.
-                if (sendShowExitIfNeeded(device)) delay(SHOW_EXIT_DISCONNECT_DELAY_MS)
+                // 잠금 해제(SHOW_EXIT)를 먼저 보내고, 전송이 나갈 시간을 준 뒤 끊는다. v2.3 응원봉은 payload 를 받으면
+                // 버튼이 잠기고(연결 효과 포함), 끊긴 뒤에는 FF0A 를 쓸 수 없다. v2.3 중계기는 끊기고 10초 뒤
+                // 스스로도 보내지만 구 중계기는 보내지 않는다.
+                if (sendShowExitBeforeDisconnect(device)) delay(SHOW_EXIT_DISCONNECT_DELAY_MS)
 
                 disconnectDeviceUseCase(context, device)
                     .onSuccess {
@@ -604,7 +602,13 @@ class DeviceViewModel @Inject constructor(
             /** 확장자가 .bin 이 아니면 경고만 한다 */
             val unusualExtension: Boolean,
             /** 배터리가 [OTA_LOW_BATTERY_PERCENT] 미만이면 경고 */
-            val lowBattery: Boolean
+            val lowBattery: Boolean,
+            /** 파일의 펌웨어 버전 (중계기·리피터는 이미지 헤더, 응원봉은 파일 안 문자열). 모르면 null */
+            val fileVersion: String? = null,
+            /** 파일 버전이 현재 버전과 같거나 낮다 (경고만 — 규격 v2.3 은 다운그레이드도 허용) */
+            val notNewer: Boolean = false,
+            /** 중계기·리피터인데 파일 이름에 RL/RP 가 없어 대상을 확인하지 못했다 (경고만) */
+            val targetUnverified: Boolean = false
         ) : OtaUi()
 
         data class Transferring(
@@ -657,8 +661,24 @@ class DeviceViewModel @Inject constructor(
                     setOtaUi(device.mac, OtaUi.FileError(name, "펌웨어 파일이 아닌 것 같아요 (크기 ${bytes.size}B)."))
                     return@launch
                 }
+                // 이 기기에 맞는 파일인가 (규격 v2.3 §4.9.5-1, §4.9.7): 중계기·리피터 이미지는 같은 키로 서명되어
+                // 기기가 잘못된 파일을 거부하지 않으므로 파일 이름의 RL/RP·버전을 기기 이름·이미지 헤더와 대조한다.
+                val isSmp = isSmpDevice(device)
+                val check = OtaFileCheck.check(
+                    fileName = meta.first,
+                    deviceName = device.name,
+                    isSmpDevice = isSmp,
+                    imageVersion = OtaManager.readImageVersion(bytes),
+                    fallbackVersion = if (isSmp) null else FirmwareVersionParser.parseFromBytes(bytes)
+                )
+                Log.i(TAG, "OTA file check: name=${meta.first} smp=$isSmp -> $check")
+                check.blocking?.let { issue ->
+                    setOtaUi(device.mac, OtaUi.FileError(name, otaIssueMessage(issue)))
+                    return@launch
+                }
                 pendingOtaFirmware[device.mac] = bytes
                 val detail = _deviceDetails.value[device.mac]
+                val currentVersion = detail?.deviceInfo?.firmwareRevision?.trim()?.ifEmpty { null }
                 setOtaUi(
                     device.mac,
                     OtaUi.Confirm(
@@ -668,7 +688,11 @@ class DeviceViewModel @Inject constructor(
                         sizeBytes        = bytes.size,
                         modifiedAtMs     = meta.second,
                         unusualExtension = meta.first?.endsWith(".bin", ignoreCase = true) == false,
-                        lowBattery       = (detail?.batteryLevel ?: 100) < OTA_LOW_BATTERY_PERCENT
+                        lowBattery       = (detail?.batteryLevel ?: 100) < OTA_LOW_BATTERY_PERCENT,
+                        fileVersion      = check.fileVersion,
+                        notNewer         = check.fileVersion != null && currentVersion != null &&
+                            !FirmwareVersionParser.isNewerVersion(check.fileVersion, currentVersion),
+                        targetUnverified = check.targetUnverified
                     )
                 )
             } catch (e: Exception) {
@@ -676,6 +700,31 @@ class DeviceViewModel @Inject constructor(
                 setOtaUi(device.mac, OtaUi.FileError(name, "파일을 읽지 못했어요. 다른 파일을 선택해 주세요."))
             }
         }
+    }
+
+    /** 중계기·리피터(SMP 업데이트 대상)인가: GATT 서비스로 판단하고, 모르면 이름 접미사(RL/RP)로 본다 */
+    private fun isSmpDevice(device: Device): Boolean =
+        when (runCatching { OtaManager.detectOtaType(device) }.getOrNull()) {
+            OtaType.NORDIC_SMP -> true
+            OtaType.TELINK -> false
+            else -> OtaFileCheck.deviceTarget(device.name).let { it == OtaFileCheck.Target.RL || it == OtaFileCheck.Target.RP }
+        }
+
+    private fun otaTargetName(target: OtaFileCheck.Target): String = when (target) {
+        OtaFileCheck.Target.RL -> "중계기(RL)"
+        OtaFileCheck.Target.RP -> "리피터(RP)"
+        OtaFileCheck.Target.WAND -> "응원봉"
+    }
+
+    private fun otaIssueMessage(issue: OtaFileCheck.Issue): String = when (issue) {
+        OtaFileCheck.Issue.NotRelayImage ->
+            "중계기·리피터용 펌웨어 파일(서명된 .bin)이 아니에요. 응원봉용 파일이거나 잘못된 파일이에요."
+        OtaFileCheck.Issue.RelayImageForWand ->
+            "중계기·리피터용 펌웨어 파일이에요. 응원봉에는 올릴 수 없어요."
+        is OtaFileCheck.Issue.TargetMismatch ->
+            "${otaTargetName(issue.file)}용 파일이에요. 연결된 기기는 ${otaTargetName(issue.device)}예요."
+        is OtaFileCheck.Issue.NameVersionMismatch ->
+            "파일 이름의 버전(${issue.name})과 펌웨어 이미지의 버전(${issue.image})이 달라요. 파일을 확인해 주세요."
     }
 
     /** 파일 이름, 수정 시각(ms). SAF 문서에 없으면 null */
@@ -818,6 +867,8 @@ class DeviceViewModel @Inject constructor(
      */
     @SuppressLint("MissingPermission")
     fun abortOta(device: Device) {
+        // 중계기·리피터(SMP)는 중지해도 꺼지지 않고 이전 펌웨어로 남는다(테스트 부팅 전이면 그대로, 후면 자동 복귀)
+        val smp = OtaManager.isSmpUpdateInProgress(device)
         device.abortOta()
         _otaInProgress.value -= device.mac
         _otaProgress.value   -= device.mac
@@ -826,7 +877,8 @@ class DeviceViewModel @Inject constructor(
             device.mac,
             OtaUi.Failed(
                 displayName(device),
-                "업데이트를 중지했어요. 응원봉이 꺼졌으니 다시 켜서 연결한 뒤 업데이트해 주세요.",
+                if (smp) "업데이트를 중지했어요. 기기는 이전 펌웨어로 동작해요. 다시 연결한 뒤 업데이트해 주세요."
+                else "업데이트를 중지했어요. 응원봉이 꺼졌으니 다시 켜서 연결한 뒤 업데이트해 주세요.",
                 canRetry = false
             )
         )
@@ -875,39 +927,33 @@ class DeviceViewModel @Inject constructor(
     }
 
     /**
-     * 공연 모드 토글(FF0A SHOW_ENTER / SHOW_EXIT).
-     * 공연 모드 중에는 응원봉이 전원 버튼 외의 버튼 입력을 무시한다. 신호가 닿는 모든 응원봉이 대상(groupMask=0).
-     * 명령은 멱등이라 상태가 어긋나 있어도 다시 보내면 맞춰진다.
-     * @return 전송을 제출했으면 true (이때만 표시 상태를 바꾼다)
+     * 어플리케이션 제어 해제 = FF0A SHOW_EXIT (규격 v2.3: 잠금 해제, LOCKED → IDLE).
+     * v2.3 에서 공연 모드(SHOW_ENTER)는 폐지되어 앱은 보내지 않는다 — 응원봉은 payload 를 받으면 스스로 버튼을 잠근다.
+     * 신호가 닿는 모든 응원봉이 대상(groupMask=0)이고 멱등이라 여러 번 보내도 안전하다.
+     * @return 전송을 제출했으면 true
      */
     @SuppressLint("MissingPermission")
-    fun toggleShowMode(device: Device, enabled: Boolean): Boolean {
+    fun releaseAppControl(device: Device): Boolean {
         if (_otaInProgress.value[device.mac] == true) {
-            Log.w(TAG, "toggleShowMode 무시: OTA 진행 중 ${device.mac}")
+            Log.w(TAG, "releaseAppControl 무시: OTA 진행 중 ${device.mac}")
             return false
         }
         if (!device.supportsControl()) {
-            Log.w(TAG, "toggleShowMode 무시: FF0A 미지원(펌웨어 < 2.200) ${device.mac}")
+            Log.w(TAG, "releaseAppControl 무시: FF0A 미지원(펌웨어 < 2.200) ${device.mac}")
             return false
         }
-        val ok = if (enabled) device.showEnter() else device.showExit()
-        Log.i(TAG, "${if (enabled) "SHOW_ENTER" else "SHOW_EXIT"} ${device.mac} → $ok")
-        if (ok) {
-            _showModeEnabled.value =
-                if (enabled) _showModeEnabled.value + device.mac else _showModeEnabled.value - device.mac
-        }
+        val ok = device.showExit()
+        Log.i(TAG, "SHOW_EXIT ${device.mac} → $ok")
         return ok
     }
 
     /**
-     * 이 기기로 공연 모드를 켠 상태(앱이 SHOW_ENTER를 보낸 기기)면 연결을 끊기 전에 SHOW_EXIT를 보낸다.
-     * 연결이 끊긴 뒤에는 FF0A를 쓸 수 없고, 공연 모드는 응원봉이 재부팅될 때까지 남기 때문이다.
+     * 사용자가 연결을 끊기 전에 SHOW_EXIT(잠금 해제)를 보낸다. 연결이 끊긴 뒤에는 FF0A를 쓸 수 없다.
      * @return SHOW_EXIT 전송을 제출했으면 true (호출자는 전송이 나갈 시간을 준 뒤 끊는다)
      */
     @SuppressLint("MissingPermission")
-    private fun sendShowExitIfNeeded(device: Device): Boolean {
-        if (device.mac !in _showModeEnabled.value) return false
-        _showModeEnabled.value = _showModeEnabled.value - device.mac
+    private fun sendShowExitBeforeDisconnect(device: Device): Boolean {
+        if (_otaInProgress.value[device.mac] == true) return false
         return try {
             val ok = device.supportsControl() && device.showExit()
             Log.i(TAG, "연결 해제 전 SHOW_EXIT ${device.mac} → $ok")

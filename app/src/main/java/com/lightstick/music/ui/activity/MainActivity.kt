@@ -593,10 +593,10 @@ private fun DeviceDetailPane(
         onGroupAssignClick = {
             showGroupAssignDialog = true
         },
-        // 어플리케이션 제어 해제 = SHOW_EXIT (공연 모드 OFF 와 같다)
+        // 어플리케이션 제어 해제 = SHOW_EXIT (v2.3: 잠금 해제)
         onReleaseAppControlClick = {
             if (isControlSupported()) {
-                val ok = deviceViewModel.toggleShowMode(device, false)
+                val ok = deviceViewModel.releaseAppControl(device)
                 android.widget.Toast.makeText(
                     appContext,
                     if (ok) "어플리케이션 제어 해제를 보냈습니다" else "어플리케이션 제어 해제를 보내지 못했습니다",

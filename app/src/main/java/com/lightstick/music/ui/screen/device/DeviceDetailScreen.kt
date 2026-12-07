@@ -48,7 +48,7 @@ fun DeviceDetailScreen(
     onGroupAssignClick: () -> Unit,
     /** FF0A(Control) 미지원 기기에서는 호출 쪽에서 경고를 띄우고 동작을 막는다 */
     onSystemOffClick: () -> Unit,
-    /** 공연 모드(SHOW_ENTER/SHOW_EXIT) */
+    /** 어플리케이션 제어 해제 = SHOW_EXIT(v2.3 잠금 해제) */
     onReleaseAppControlClick: () -> Unit,
     onOtaUpdateClick: () -> Unit,
     onAbortOta: () -> Unit,
