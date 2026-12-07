@@ -1,5 +1,6 @@
 package com.lightstick.music.core.util
 
+import com.lightstick.device.FirmwareVersion
 import java.util.zip.ZipInputStream
 
 /**
@@ -63,12 +64,17 @@ object FirmwareVersionParser {
         compareVersions(fileVersion, deviceVersion) > 0
 
     /**
-     * 시맨틱 버전 비교 (X.Y.Z)
+     * 버전 비교 (BLE 규격 v2.3 §6.5): 메이저 → 마이너 → 빌드 순으로 숫자 비교.
+     * 구형 표기 `2.203`(숫자 2개, 둘째가 3자리)은 2.2.3 으로 읽는다 — 그대로 나누면 (2, 203)이 되어
+     * 2.3.0 보다 크다고 잘못 판단한다.
      * @return 양수: v1 > v2 / 0: 동일 / 음수: v1 < v2
      */
     fun compareVersions(v1: String, v2: String): Int {
-        val parts1 = v1.trim().split(".").map { it.toIntOrNull() ?: 0 }
-        val parts2 = v2.trim().split(".").map { it.toIntOrNull() ?: 0 }
+        val a = FirmwareVersion.parse(v1)
+        val b = FirmwareVersion.parse(v2)
+        if (a != null && b != null) return a.compareTo(b)
+        val parts1 = (a?.toString() ?: v1).trim().split(".").map { it.toIntOrNull() ?: 0 }
+        val parts2 = (b?.toString() ?: v2).trim().split(".").map { it.toIntOrNull() ?: 0 }
         val len = maxOf(parts1.size, parts2.size)
         for (i in 0 until len) {
             val diff = parts1.getOrElse(i) { 0 } - parts2.getOrElse(i) { 0 }
