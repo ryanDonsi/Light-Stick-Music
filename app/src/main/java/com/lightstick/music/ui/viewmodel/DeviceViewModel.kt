@@ -122,6 +122,8 @@ class DeviceViewModel @Inject constructor(
     /** 확인 대기 중인 펌웨어 (MAC → 바이트). 다시 시도할 때도 재사용한다. */
     private val pendingOtaFirmware = mutableMapOf<String, ByteArray>()
     private val otaRebootJobs = mutableMapOf<String, Job>()
+    /** SMP(중계기·리피터) 업데이트 중인 기기. SDK 가 연결을 끊어도 OTA 화면을 닫지 않는다 */
+    private val smpOtaMacs: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /** 이번 행사의 전체 그룹 개수 (1~20) — GroupAssignDialog에서 사용, GroupPreferences에 영속화 */
     private val _groupCount = MutableStateFlow(GroupPreferences.getGroupCount(context))
@@ -351,6 +353,11 @@ class DeviceViewModel @Inject constructor(
             if (existing != null) this[mac] = existing.copy(isConnected = false, supportsBroadcasting = false)
         }
 
+        // 중계기·리피터 SMP 업데이트는 SDK 가 일부러 연결을 넘겨 준 것이라 진행 화면을 그대로 둔다
+        if (mac in smpOtaMacs) {
+            Log.d(TAG, "onDeviceDisconnectedFromSdk: $mac SMP 업데이트 중 — OTA 화면 유지")
+            return
+        }
         if (_otaInProgress.value.containsKey(mac)) {
             _otaInProgress.value -= mac
             _otaProgress.value   -= mac
@@ -777,7 +784,8 @@ class DeviceViewModel @Inject constructor(
                 _otaProgress.value   += (device.mac to 0)
                 setOtaUi(device.mac, OtaUi.Transferring(name, 0, null))
 
-                Log.i(TAG, "OTA start: ${device.mac}, size=${firmware.size}B")
+                if (isSmpDevice(device)) smpOtaMacs += device.mac
+                Log.i(TAG, "OTA start: ${device.mac}, size=${firmware.size}B smp=${device.mac in smpOtaMacs}")
                 val startedAt = android.os.SystemClock.elapsedRealtime()
                 val ok = device.startOta(
                     firmware   = firmware,
@@ -792,6 +800,7 @@ class DeviceViewModel @Inject constructor(
                         }
                     },
                     onResult   = { result ->
+                        smpOtaMacs -= device.mac
                         _otaInProgress.value += (device.mac to false)
                         result
                             .onSuccess {
@@ -809,12 +818,14 @@ class DeviceViewModel @Inject constructor(
                     }
                 )
                 if (!ok) {
+                    smpOtaMacs -= device.mac
                     _otaInProgress.value += (device.mac to false)
                     Log.e(TAG, "OTA submit failed: ${device.mac}")
                     setOtaUi(device.mac, OtaUi.Failed(name, "응원봉이 업데이트를 시작하지 못했어요.", canRetry = true))
                 }
 
             } catch (e: Exception) {
+                smpOtaMacs -= device.mac
                 _otaInProgress.value += (device.mac to false)
                 Log.e(TAG, "OTA error: ${e.message}", e)
                 setOtaUi(device.mac, OtaUi.Failed(name, otaFailureMessage(e), canRetry = true))
@@ -870,6 +881,7 @@ class DeviceViewModel @Inject constructor(
         // 중계기·리피터(SMP)는 중지해도 꺼지지 않고 이전 펌웨어로 남는다(테스트 부팅 전이면 그대로, 후면 자동 복귀)
         val smp = OtaManager.isSmpUpdateInProgress(device)
         device.abortOta()
+        smpOtaMacs -= device.mac
         _otaInProgress.value -= device.mac
         _otaProgress.value   -= device.mac
         pendingOtaFirmware.remove(device.mac)
