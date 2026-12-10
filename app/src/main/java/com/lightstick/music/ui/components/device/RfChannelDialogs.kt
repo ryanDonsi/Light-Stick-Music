@@ -16,14 +16,20 @@ import com.lightstick.device.RfConfigException
 import com.lightstick.music.core.util.OtaFileCheck
 
 /** FF05 실패를 사용자 문구로 */
-fun rfErrorText(t: Throwable): String = when ((t as? RfConfigException)?.error) {
-    RfConfigError.PAIRING_REQUIRED ->
-        "채널 설정은 페어링이 필요해요. 페어링 창이 뜨면 허용한 뒤 다시 시도해 주세요.\n" +
-            "계속 실패하면 휴대폰 블루투스 설정에서 이 기기를 삭제한 뒤 다시 연결해 주세요."
+fun rfErrorText(t: Throwable): String = rfErrorText((t as? RfConfigException)?.error, t.message)
+
+fun rfErrorText(error: RfConfigError?, detail: String?): String = when (error) {
+    RfConfigError.PAIRING_REQUIRED, RfConfigError.PAIRING_FAILED ->
+        "채널 설정은 페어링이 필요해요. 페어링 요청이 뜨면 허용한 뒤 다시 시도해 주세요."
+    RfConfigError.BOND_MISMATCH -> com.lightstick.music.ui.viewmodel.DeviceViewModel.BOND_MISMATCH_TEXT
+    RfConfigError.FIRMWARE_TOO_OLD -> FW_OLD_TEXT
+    RfConfigError.NOT_CONNECTED -> "연결이 끊겨 발송이 멈췄어요."
     RfConfigError.NOT_SUPPORTED -> "이 기기는 채널 설정을 지원하지 않아요(펌웨어 2.3 이상 필요)."
     RfConfigError.VERIFY_MISMATCH -> "기기에 쓴 값이 확인되지 않았어요. 다시 시도해 주세요."
-    else -> "채널 설정에 실패했어요: ${t.message ?: "-"}"
+    else -> "채널 설정에 실패했어요: ${detail ?: "-"}"
 }
+
+private const val FW_OLD_TEXT = "응원봉 펌웨어 2.3.0 이상에서만 채널을 바꿀 수 있어요."
 
 private const val RELAY_NOTE = "리피터를 쓰고 있다면 리피터도 같은 채널로 바꿔 주세요."
 
@@ -73,6 +79,8 @@ private fun RfChannelInput(current: RfConfig?, readError: String?, text: String,
 @Composable
 fun RfChannelDialog(
     target: OtaFileCheck.Target?,
+    /** false = 2.3.0 미만 응원봉(FF05 읽기 전용): 현재 값만 보여 준다 */
+    canWrite: Boolean,
     read: ((Result<RfConfig>) -> Unit) -> Unit,
     write: (channel: Int, (Result<RfConfig>) -> Unit) -> Unit,
     onDismiss: () -> Unit,
@@ -148,9 +156,15 @@ fun RfChannelDialog(
         else -> AlertDialog(
             onDismissRequest = onDismiss,
             title = { Text("RF 채널") },
-            text = { RfChannelInput(current, readError, text, inputError) { text = it; inputError = null } },
+            text = {
+                if (canWrite) RfChannelInput(current, readError, text, inputError) { text = it; inputError = null }
+                else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(current?.let { "현재 채널: ${it.channel}" } ?: readError ?: "현재 채널을 읽는 중…")
+                    Text(FW_OLD_TEXT, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            },
             confirmButton = {
-                TextButton(onClick = {
+                if (canWrite) TextButton(onClick = {
                     val (c, err) = validate(text, current)
                     inputError = err
                     if (c != null) confirmChannel = c
@@ -163,7 +177,8 @@ fun RfChannelDialog(
 
 /**
  * 중계기 상세 → 응원봉 채널 변경 발송 (FF0A cmdIndex 6/7, 규격 v2.3 §2.7).
- * 발송 중에는 닫을 수 없고 SDK 가 다른 전송을 모두 막는다. 끝나면 중계기 FF05 도 바꿀지 묻는다.
+ * 발송 중에는 닫을 수 없고 SDK 가 다른 전송을 모두 막는다. "완료"(또는 시간 만료) 하면 SDK 가 중계기 FF05 도
+ * 같은 채널로 바꾸고 확인한다. 끝나면 도달 확인 신호(흰색 1초 깜빡임)를 보낼지 묻는다. CANCEL 은 "중단" 때만.
  */
 @Composable
 fun RfBroadcastDialog(
@@ -173,36 +188,51 @@ fun RfBroadcastDialog(
     finish: () -> Unit,
     cancel: () -> Unit,
     writeRelay: (channel: Int, (Result<RfConfig>) -> Unit) -> Unit,
+    sendConfirm: () -> Boolean,
     onClose: () -> Unit
 ) {
     var current by remember { mutableStateOf<RfConfig?>(null) }
     var readError by remember { mutableStateOf<String?>(null) }
     var text by remember { mutableStateOf("") }
-    var channel by remember { mutableStateOf<Int?>(null) }
+    // 발송 중에 화면을 다시 열면 진행 중인 발송을 그대로 보여 준다
+    var channel by remember { mutableStateOf(status?.takeIf { !it.state.isEnded }?.target?.channel) }
     var inputError by remember { mutableStateOf<String?>(null) }
     var relayWriting by remember { mutableStateOf(false) }
-    var relayResult by remember { mutableStateOf<String?>(null) }
+    var relayError by remember { mutableStateOf<String?>(null) }
+    var relayRetryOk by remember { mutableStateOf(false) }
+    var confirmSent by remember { mutableStateOf(false) }
+    var confirmFailed by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         read { r -> r.onSuccess { current = it }.onFailure { readError = rfErrorText(it) } }
     }
     val st = if (channel == null) null else status
     val running = st?.state == RfBroadcastStatus.State.RUNNING
-    val ended = st?.state == RfBroadcastStatus.State.FINISHED || st?.state == RfBroadcastStatus.State.TIMED_OUT
+    val applying = st?.state == RfBroadcastStatus.State.APPLYING_RELAY
+    val busy = running || applying || relayWriting
+    val relayDone = st?.state?.relayApplied == true || relayRetryOk
+    // 중계기 변경만 실패(연결은 살아 있음): 다시 시도할 수 있다
+    val relayFailed = st?.state == RfBroadcastStatus.State.FAILED && st.error != RfConfigError.NOT_CONNECTED
     val ch = channel
 
     AlertDialog(
-        onDismissRequest = { if (!running && !relayWriting) onClose() },
-        properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = !running && !relayWriting),
+        onDismissRequest = { if (!busy) onClose() },
+        properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = !busy),
         title = { Text("응원봉 채널 변경 발송") },
         text = {
             when {
-                relayResult != null -> Text(relayResult!!)
-                relayWriting -> Text("채널을 바꾸는 중…")
+                confirmSent -> Text("확인 신호를 보냈어요. 새 채널의 응원봉이 흰색으로 1초 깜빡이면 정상이에요.")
+                confirmFailed -> Text("확인 신호를 보내지 못했어요.")
+                relayError != null -> Text("응원봉 발송은 끝났지만 중계기를 채널 ${ch}로 바꾸지 못했어요.\n$relayError\n\n다시 시도할까요?")
+                relayWriting || applying -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("발송을 마쳤어요. 중계기를 채널 ${ch}로 바꾸는 중…\n페어링 요청이 뜨면 허용해 주세요.")
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
                 st == null || ch == null -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         "중계기가 현재 채널로 \"채널 ${parseChannel(text) ?: RfConfig.DEFAULT_CHANNEL}로 옮기라\"는 신호를 보냅니다. " +
                             "신호를 받은 응원봉이 흰색으로 빠르게 깜빡이면 버튼을 눌러 확정해 주세요.\n" +
+                            "\"완료\"를 누르면 중계기도 같은 채널로 바뀝니다. " +
                             "발송하는 동안에는 다른 전송이 모두 멈추고, 앱을 화면에 켜 두어야 합니다.",
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -216,14 +246,18 @@ fun RfBroadcastDialog(
                     )
                 }
                 st!!.state == RfBroadcastStatus.State.CANCELLED -> Text("발송을 중단했어요. 응원봉은 원래 채널 그대로예요.")
-                st!!.state == RfBroadcastStatus.State.FAILED -> Text("연결이 끊겨 발송이 멈췄어요.")
-                else -> Text("발송을 마쳤어요. 버튼을 누른 응원봉은 채널 ${ch}로 옮겨졌어요.\n이제 중계기도 채널 ${ch}로 바꿀까요?")
+                relayDone -> Text(
+                    "버튼을 누른 응원봉과 중계기가 채널 ${ch}로 옮겨졌어요.\n$RELAY_NOTE\n\n" +
+                        "도달 확인 신호(흰색 1초 깜빡임)를 보낼까요?"
+                )
+                relayFailed -> Text("응원봉 발송은 끝났지만 중계기를 채널 ${ch}로 바꾸지 못했어요.\n${rfErrorText(st!!.error, null)}\n\n다시 시도할까요?")
+                else -> Text("연결이 끊겨 발송이 멈췄어요.")
             }
         },
         confirmButton = {
             when {
-                relayResult != null -> TextButton(onClick = onClose) { Text("닫기") }
-                relayWriting -> {}
+                confirmSent || confirmFailed -> TextButton(onClick = onClose) { Text("닫기") }
+                relayWriting || applying -> {}
                 st == null || ch == null -> TextButton(onClick = {
                     val (c, err) = validate(text, current)
                     inputError = err
@@ -232,25 +266,27 @@ fun RfBroadcastDialog(
                     }
                 }) { Text("발송 시작") }
                 running -> TextButton(onClick = finish) { Text("완료") }
-                ended -> TextButton(onClick = {
+                relayDone -> TextButton(onClick = {
+                    confirmSent = sendConfirm()
+                    confirmFailed = !confirmSent
+                }) { Text("확인 신호 보내기") }
+                relayFailed || relayError != null -> TextButton(onClick = {
                     relayWriting = true
+                    relayError = null
                     writeRelay(ch!!) { r ->
                         relayWriting = false
-                        relayResult = r.fold(
-                            onSuccess = { "채널 ${it.channel}로 바꿨어요.\n\n$RELAY_NOTE" },
-                            onFailure = { rfErrorText(it) }
-                        )
+                        r.onSuccess { relayRetryOk = true }.onFailure { relayError = rfErrorText(it) }
                     }
-                }) { Text("중계기 변경") }
+                }) { Text("다시 시도") }
                 else -> TextButton(onClick = onClose) { Text("닫기") }
             }
         },
         dismissButton = {
             when {
-                relayResult != null || relayWriting -> {}
+                confirmSent || confirmFailed || relayWriting || applying -> {}
                 st == null || ch == null -> TextButton(onClick = onClose) { Text("취소") }
                 running -> TextButton(onClick = cancel) { Text("중단", color = MaterialTheme.colorScheme.error) }
-                ended -> TextButton(onClick = onClose) { Text("나중에") }
+                relayDone || relayFailed || relayError != null -> TextButton(onClick = onClose) { Text("닫기") }
                 else -> {}
             }
         }

@@ -531,7 +531,8 @@ private fun DeviceDetailPane(
     var showRfChannelDialog by remember { mutableStateOf(false) }
     var showRfBroadcastDialog by remember { mutableStateOf(false) }
     val rfBroadcastMap by deviceViewModel.rfBroadcast.collectAsState()
-    val rfBroadcastRunning = rfBroadcastMap[deviceMac]?.state == com.lightstick.device.RfBroadcastStatus.State.RUNNING
+    // 발송 중이거나 SDK 가 중계기 FF05 를 바꾸는 중 (이 동안 다른 전송은 막힌다)
+    val rfBroadcastRunning = rfBroadcastMap[deviceMac]?.state?.isEnded == false
 
 
     val callEventEnabled = deviceDetail?.callEventEnabled
@@ -629,6 +630,7 @@ private fun DeviceDetailPane(
     if (showRfChannelDialog) {
         com.lightstick.music.ui.components.device.RfChannelDialog(
             target = deviceViewModel.deviceTarget(device),
+            canWrite = deviceViewModel.canWriteRfConfig(device),
             read = { cb -> deviceViewModel.readRfConfig(device, cb) },
             write = { ch, cb -> deviceViewModel.writeRfConfig(device, ch, cb) },
             onDismiss = { showRfChannelDialog = false },
@@ -644,6 +646,7 @@ private fun DeviceDetailPane(
             finish = { deviceViewModel.finishRfBroadcast(device) },
             cancel = { deviceViewModel.cancelRfBroadcast(device) },
             writeRelay = { ch, cb -> deviceViewModel.writeRfConfig(device, ch, cb) },
+            sendConfirm = { deviceViewModel.sendRfConfirmEffect(device) },
             onClose = { deviceViewModel.clearRfBroadcast(deviceMac); showRfBroadcastDialog = false }
         )
     }

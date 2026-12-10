@@ -26,6 +26,8 @@ class LightStickMusicApp : Application() {
             .addName("LS", DeviceFilter.MatchMode.ENDS_WITH)
             .addName("GL", DeviceFilter.MatchMode.ENDS_WITH)
             .addName("RL", DeviceFilter.MatchMode.ENDS_WITH)
+            // 리피터: LCS UUID 를 광고하지 않아 이름(… RP)으로만 찾는다 (FF05·OTA 용, 규격 v2.3 §2.8)
+            .addName("RP", DeviceFilter.MatchMode.ENDS_WITH)
             .build()
 
         /**

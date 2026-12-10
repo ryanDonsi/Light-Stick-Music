@@ -63,6 +63,8 @@ class DeviceViewModel @Inject constructor(
 ) : ViewModel() {
 
     companion object {
+        const val BOND_MISMATCH_TEXT = "이 기기와의 페어링 정보가 맞지 않아요(기기 쪽 페어링이 지워졌어요).\n휴대폰 블루투스 설정에서 이 기기를 삭제한 뒤 다시 연결해 주세요."
+
         private const val TAG = AppConstants.Feature.VM_DEVICE
 
         /** SHOW_EXIT(Write With Response)가 나간 뒤 연결을 끊기까지 기다리는 시간 — 바로 끊으면 쓰기가 취소될 수 있다 */
@@ -210,7 +212,11 @@ class DeviceViewModel @Inject constructor(
                 .collect { event ->
                     when (event.state) {
                         is ConnectionState.Connected    -> onDeviceConnectedFromSdk(event.mac)
-                        is ConnectionState.Disconnected -> onDeviceDisconnectedFromSdk(event.mac)
+                        is ConnectionState.Disconnected -> {
+                            if ((event.state as ConnectionState.Disconnected).reason ==
+                                ConnectionState.DisconnectReason.BOND_MISMATCH) showBondMismatch()
+                            onDeviceDisconnectedFromSdk(event.mac)
+                        }
                         else -> Unit
                     }
                 }
@@ -498,6 +504,7 @@ class DeviceViewModel @Inject constructor(
                     },
                     onFailed     = { error ->
                         Log.e(TAG, "Connection failed: ${error.message}")
+                        if (error is com.lightstick.device.BondMismatchException) showBondMismatch()
                         connectedDevices.remove(device.mac)
                         deviceModes.remove(device.mac)
                         recomputeGroupEffectAllowed()
@@ -915,7 +922,21 @@ class DeviceViewModel @Inject constructor(
     fun isRfConfigSupported(device: Device): Boolean =
         runCatching { device.isRfConfigSupported() }.getOrDefault(false)
 
-    /** FF05 읽기. 처음 접근하면 시스템 페어링 창이 뜰 수 있다 */
+    /** 폰에는 본딩이 남아 있는데 기기 쪽 본딩이 지워졌을 때(규격 v2.3 §2.9.6) 안내 */
+    private fun showBondMismatch() {
+        android.widget.Toast.makeText(context, BOND_MISMATCH_TEXT, android.widget.Toast.LENGTH_LONG).show()
+    }
+
+    /** FF05 를 쓸 수 있는가: FF05 가 있고, 응원봉이면 펌웨어 2.3.0 이상 (2.2 응원봉은 읽기 전용) */
+    fun canWriteRfConfig(device: Device): Boolean =
+        runCatching { device.canWriteRfConfig() }.getOrDefault(false)
+
+    /** 채널 변경 뒤 도달 확인 신호: 흰색 blink 1초 (운영자에게 물어본 뒤 보낸다) */
+    @SuppressLint("MissingPermission")
+    fun sendRfConfirmEffect(device: Device): Boolean =
+        runCatching { device.sendRfConfigConfirmEffect() }.getOrDefault(false)
+
+    /** FF05 읽기. 암호화가 필요하면 SDK 가 페어링(시스템 창) 후 한 번 다시 시도한다 */
     @SuppressLint("MissingPermission")
     fun readRfConfig(device: Device, onResult: (Result<RfConfig>) -> Unit) {
         runCatching { device.readRfConfig(onResult) }.onFailure { onResult(Result.failure(it)) }
@@ -943,7 +964,7 @@ class DeviceViewModel @Inject constructor(
         return ok
     }
 
-    /** 정상 완료: ANNOUNCE 중지(응원봉은 5초 뒤 스스로 대기 해제) */
+    /** 정상 완료: ANNOUNCE 중지(응원봉은 5초 뒤 스스로 대기 해제) → SDK 가 중계기 FF05 도 같은 채널로 바꾼다 */
     fun finishRfBroadcast(device: Device) { runCatching { device.finishRfConfigBroadcast() } }
 
     /** 중단: CANCEL 3회 → 대기 중인 응원봉이 바로 원래대로 */
