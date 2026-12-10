@@ -139,7 +139,7 @@ dependencies {
     implementation(libs.media3.ui)
     implementation(libs.media3.ui.compose)
 
-    implementation(files("libs/lightstick-sdk-2.300.1.aar"))
+    implementation(files("libs/lightstick-sdk-2.300.2.aar"))
     // SDK 2.300.0 의 릴레이/중계기 SMP OTA 에 필요 (SDK 는 compileOnly 로 참조)
     implementation("no.nordicsemi.android:mcumgr-ble:2.2.2")
 

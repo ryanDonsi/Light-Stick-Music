@@ -53,6 +53,12 @@ fun DeviceDetailScreen(
     onOtaUpdateClick: () -> Unit,
     onAbortOta: () -> Unit,
     modifier: Modifier = Modifier,
+    /** FF05(RF 설정)가 있는 기기 — 중계기·리피터·v2.3 응원봉 (규격 v2.3 §2.9) */
+    rfChannelSupported: Boolean = false,
+    onRfChannelClick: () -> Unit = {},
+    /** 중계기면 "응원봉 채널 변경 발송"(FF0A 6/7, §2.7)을 보여 준다 */
+    rfBroadcastSupported: Boolean = false,
+    onRfBroadcastClick: () -> Unit = {},
     /** false면 상단 타이틀 바를 그리지 않는다 (태블릿 설정 화면: 전체 폭 타이틀 바를 위에 따로 둠) */
     showTopBar: Boolean = true
 ) {
@@ -205,6 +211,34 @@ fun DeviceDetailScreen(
                         thickness = 1.dp,
                         color = MaterialTheme.customColors.divider
                     )
+
+                    if (rfChannelSupported) {
+                        SettingLabel(
+                            label = "RF 채널",
+                            description = "이 기기의 802.15.4 채널을 확인하고 바꿉니다",
+                            enabled = !isOtaInProgress,
+                            onClick = onRfChannelClick
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.fillMaxWidth(),
+                            thickness = 1.dp,
+                            color = MaterialTheme.customColors.divider
+                        )
+                    }
+
+                    if (rfBroadcastSupported) {
+                        SettingLabel(
+                            label = "응원봉 채널 변경 발송",
+                            description = "중계기를 통해 응원봉 채널을 한꺼번에 바꿉니다",
+                            enabled = !isOtaInProgress,
+                            onClick = onRfBroadcastClick
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.fillMaxWidth(),
+                            thickness = 1.dp,
+                            color = MaterialTheme.customColors.divider
+                        )
+                    }
 
                     // 어플리케이션 제어 해제(FF0A SHOW_EXIT, 펌웨어 2.200+). 항상 보이지만 미지원 기기는 경고 후 막는다.
                     SettingLabel(

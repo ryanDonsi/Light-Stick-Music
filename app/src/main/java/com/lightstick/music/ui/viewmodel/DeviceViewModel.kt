@@ -40,6 +40,8 @@ import com.lightstick.LSBluetooth
 import com.lightstick.device.ConnectionState
 import com.lightstick.device.Device
 import com.lightstick.device.DeviceInfo
+import com.lightstick.device.RfBroadcastStatus
+import com.lightstick.device.RfConfig
 import com.lightstick.device.DeviceMode
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -344,6 +346,7 @@ class DeviceViewModel @Inject constructor(
         Log.d(TAG, "onDeviceDisconnectedFromSdk: $mac fwAtDisconnect=$fwAtDisconnect")
         connectedDevices.remove(mac)
         deviceModes.remove(mac)
+        _rfBroadcast.value = _rfBroadcast.value - mac
         recomputeGroupEffectAllowed()
         updateConnectionState(mac, false)
         stopBatteryMonitoring(mac)
@@ -895,6 +898,61 @@ class DeviceViewModel @Inject constructor(
             )
         )
         Log.i(TAG, "OTA aborted: ${device.mac}")
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    // RF 채널 (FF05 직접 변경, FF0A 6/7 채널 변경 발송 — 규격 v2.3 §2.7, §2.9)
+    // ═══════════════════════════════════════════════════════════
+
+    private val _rfBroadcast = MutableStateFlow<Map<String, RfBroadcastStatus>>(emptyMap())
+    /** 기기(중계기)별 진행 중이거나 막 끝난 채널 변경 발송 */
+    val rfBroadcast: StateFlow<Map<String, RfBroadcastStatus>> = _rfBroadcast.asStateFlow()
+
+    /** 기기 종류(이름 접미사 RL/RP/GL·LS). 모르면 null */
+    fun deviceTarget(device: Device): OtaFileCheck.Target? = OtaFileCheck.deviceTarget(device.name)
+
+    /** FF05(RF 설정)가 있는가 — 중계기·리피터, v2.3 응원봉(BLE 모드) */
+    fun isRfConfigSupported(device: Device): Boolean =
+        runCatching { device.isRfConfigSupported() }.getOrDefault(false)
+
+    /** FF05 읽기. 처음 접근하면 시스템 페어링 창이 뜰 수 있다 */
+    @SuppressLint("MissingPermission")
+    fun readRfConfig(device: Device, onResult: (Result<RfConfig>) -> Unit) {
+        runCatching { device.readRfConfig(onResult) }.onFailure { onResult(Result.failure(it)) }
+    }
+
+    /** FF05 쓰기 → 다시 읽어 확인. PAN 은 기본값(0x0011) 고정 */
+    @SuppressLint("MissingPermission")
+    fun writeRfConfig(device: Device, channel: Int, onResult: (Result<RfConfig>) -> Unit) {
+        val config = runCatching { RfConfig(channel) }.getOrElse { onResult(Result.failure(it)); return }
+        Log.i(TAG, "FF05 write ${device.mac} → $config")
+        runCatching { device.writeRfConfig(config, onResult) }.onFailure { onResult(Result.failure(it)) }
+    }
+
+    /** 채널 변경 발송 시작(중계기 전용). SDK 가 500ms 마다 ANNOUNCE 를 보내고, 발송 중에는 다른 전송을 막는다 */
+    @SuppressLint("MissingPermission")
+    fun startRfBroadcast(device: Device, channel: Int): Boolean {
+        if (_otaInProgress.value[device.mac] == true) return false
+        val config = runCatching { RfConfig(channel) }.getOrNull() ?: return false
+        val ok = runCatching {
+            device.startRfConfigBroadcast(config) { status ->
+                if (connectedDevices.containsKey(device.mac)) _rfBroadcast.value = _rfBroadcast.value + (device.mac to status)
+            }
+        }.getOrDefault(false)
+        Log.i(TAG, "RF broadcast start ${device.mac} $config → $ok")
+        return ok
+    }
+
+    /** 정상 완료: ANNOUNCE 중지(응원봉은 5초 뒤 스스로 대기 해제) */
+    fun finishRfBroadcast(device: Device) { runCatching { device.finishRfConfigBroadcast() } }
+
+    /** 중단: CANCEL 3회 → 대기 중인 응원봉이 바로 원래대로 */
+    @SuppressLint("MissingPermission")
+    fun cancelRfBroadcast(device: Device) { runCatching { device.cancelRfConfigBroadcast() } }
+
+    /** 발송 화면을 닫는다(끝난 발송 상태를 지운다) */
+    fun clearRfBroadcast(mac: String) {
+        if (_rfBroadcast.value[mac]?.state?.isEnded != false) _rfBroadcast.value = _rfBroadcast.value - mac
     }
 
     fun toggleCallEvent(device: Device, enabled: Boolean) {
