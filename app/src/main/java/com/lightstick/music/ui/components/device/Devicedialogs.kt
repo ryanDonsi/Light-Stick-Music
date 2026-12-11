@@ -201,7 +201,7 @@ fun FindEffectConfirmDialog(
 /**
  * 5-0. 공연 제어 미지원 안내 다이얼로그
  *
- * 공연 모드 / SYSTEM OFF는 Control(FF0A, 펌웨어 2.200 이상) 지원 기기에서만 동작한다.
+ * 어플리케이션 제어 해제(SHOW_EXIT) / SYSTEM OFF는 Control(FF0A, 펌웨어 2.200 이상) 지원 기기에서만 동작한다.
  * - 1버튼: "확인"
  */
 @Composable

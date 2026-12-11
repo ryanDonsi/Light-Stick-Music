@@ -528,6 +528,11 @@ private fun DeviceDetailPane(
     fun isControlSupported(): Boolean =
         runCatching { device.supportsControl() }.getOrDefault(false)
     var showGroupAssignDialog by remember { mutableStateOf(false) }
+    var showRfChannelDialog by remember { mutableStateOf(false) }
+    var showRfBroadcastDialog by remember { mutableStateOf(false) }
+    val rfBroadcastMap by deviceViewModel.rfBroadcast.collectAsState()
+    // 발송 중이거나 SDK 가 중계기 FF05 를 바꾸는 중 (이 동안 다른 전송은 막힌다)
+    val rfBroadcastRunning = rfBroadcastMap[deviceMac]?.state?.isEnded == false
 
 
     val callEventEnabled = deviceDetail?.callEventEnabled
@@ -545,7 +550,7 @@ private fun DeviceDetailPane(
     val otaProgress      = otaProgressMap[deviceMac] ?: 0
 
     // OTA 진행 중 뒤로가기 차단 — 진행 대화상자가 떠 있어 보통은 여기까지 오지 않는다
-    BackHandler(enabled = isOtaInProgress) { }
+    BackHandler(enabled = isOtaInProgress || rfBroadcastRunning) { }
 
     // 전송 중에는 화면이 꺼지지 않게 한다
     val view = androidx.compose.ui.platform.LocalView.current
@@ -593,10 +598,10 @@ private fun DeviceDetailPane(
         onGroupAssignClick = {
             showGroupAssignDialog = true
         },
-        // 어플리케이션 제어 해제 = SHOW_EXIT (공연 모드 OFF 와 같다)
+        // 어플리케이션 제어 해제 = SHOW_EXIT (v2.3: 잠금 해제)
         onReleaseAppControlClick = {
             if (isControlSupported()) {
-                val ok = deviceViewModel.toggleShowMode(device, false)
+                val ok = deviceViewModel.releaseAppControl(device)
                 android.widget.Toast.makeText(
                     appContext,
                     if (ok) "어플리케이션 제어 해제를 보냈습니다" else "어플리케이션 제어 해제를 보내지 못했습니다",
@@ -613,8 +618,38 @@ private fun DeviceDetailPane(
         },
         onAbortOta = {
             deviceViewModel.abortOta(device)
-        }
+        },
+        rfChannelSupported = deviceViewModel.isRfConfigSupported(device),
+        onRfChannelClick = { showRfChannelDialog = true },
+        rfBroadcastSupported = deviceViewModel.deviceTarget(device) == com.lightstick.music.core.util.OtaFileCheck.Target.RL &&
+            isControlSupported(),
+        onRfBroadcastClick = { showRfBroadcastDialog = true }
     )
+
+    // RF 채널 (FF05 직접 변경, 규격 v2.3 §2.9)
+    if (showRfChannelDialog) {
+        com.lightstick.music.ui.components.device.RfChannelDialog(
+            target = deviceViewModel.deviceTarget(device),
+            canWrite = deviceViewModel.canWriteRfConfig(device),
+            read = { cb -> deviceViewModel.readRfConfig(device, cb) },
+            write = { ch, cb -> deviceViewModel.writeRfConfig(device, ch, cb) },
+            onDismiss = { showRfChannelDialog = false },
+            onGoBroadcast = { showRfChannelDialog = false; showRfBroadcastDialog = true }
+        )
+    }
+    // 응원봉 채널 변경 발송 (FF0A 6/7, §2.7) — 발송 중에는 닫을 수 없고 SDK 가 다른 전송을 막는다
+    if (showRfBroadcastDialog || rfBroadcastRunning) {
+        com.lightstick.music.ui.components.device.RfBroadcastDialog(
+            status = rfBroadcastMap[deviceMac],
+            read = { cb -> deviceViewModel.readRfConfig(device, cb) },
+            start = { ch -> deviceViewModel.startRfBroadcast(device, ch) },
+            finish = { deviceViewModel.finishRfBroadcast(device) },
+            cancel = { deviceViewModel.cancelRfBroadcast(device) },
+            writeRelay = { ch, cb -> deviceViewModel.writeRfConfig(device, ch, cb) },
+            sendConfirm = { deviceViewModel.sendRfConfirmEffect(device) },
+            onClose = { deviceViewModel.clearRfBroadcast(deviceMac); showRfBroadcastDialog = false }
+        )
+    }
 
     if (showDisconnectDialog) {
         DisconnectConfirmDialog(

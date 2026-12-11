@@ -58,13 +58,19 @@ fun OtaFlowDialog(
             scrollable  = false
         ) {
             InfoLine("기기", state.deviceName + (state.currentVersion?.let { " (현재 $it)" } ?: ""))
-            InfoLine("파일", state.fileName)
+            InfoLine("파일", state.fileName + (state.fileVersion?.let { " ($it)" } ?: ""))
             InfoLine(
                 "크기",
                 formatSize(state.sizeBytes) + (state.modifiedAtMs?.let { " · ${formatDate(it)} 수정" } ?: "")
             )
             Spacer(Modifier.height(8.dp))
             NoteText("이 파일로 덮어씁니다. 같은 버전이어도 진행됩니다.")
+            if (state.targetUnverified) {
+                WarningText("파일 이름에 RL/RP가 없어 대상 기기를 확인할 수 없어요. 중계기·리피터 파일을 바꿔 올리지 않았는지 확인해 주세요.")
+            }
+            if (state.notNewer) {
+                WarningText("파일 버전이 현재 버전보다 높지 않아요(같거나 낮은 버전).")
+            }
             if (state.unusualExtension) {
                 WarningText("확장자가 .bin 이 아닙니다. 펌웨어 파일이 맞는지 확인해 주세요.")
             }
